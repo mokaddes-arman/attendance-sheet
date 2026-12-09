@@ -1,7 +1,7 @@
 // Logs in to the CRM and clocks in on the attendance page: clicks "Clock In",
 // types LOGIN_TEXT into the input in the modal that opens, then clicks the
 // modal's "Done" / "Clock In" / "Confirm Clock In" button.
-// Run by the GitHub workflow Mon-Fri at 07:45 PM Bangladesh time.
+// Run by the GitHub workflow Mon-Fri at 07:40 PM Bangladesh time.
 
 const fs = require('fs');
 const path = require('path');
