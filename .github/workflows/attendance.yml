@@ -1,0 +1,48 @@
+name: Attendance check
+
+on:
+  schedule:
+    # 07:45 PM Bangladesh Standard Time (UTC+6) = 13:45 UTC, Monday to Friday.
+    # GitHub cron is always UTC. Scheduled runs can start a few minutes late.
+    - cron: '45 13 * * 1-5'
+  workflow_dispatch: {}
+
+concurrency:
+  group: attendance
+  cancel-in-progress: false
+
+jobs:
+  attendance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Log in and clock in
+        env:
+          BASE_URL: ${{ secrets.BASE_URL }}
+          ATTENDANCE_ENDPOINT: attendance
+          USERNAME: ${{ secrets.CRM_USERNAME }}
+          PASSWORD: ${{ secrets.CRM_PASSWORD }}
+          LOGIN_TEXT: ${{ secrets.LOGIN_TEXT }}
+        run: node src/attendance.js
+
+      - name: Upload failure screenshot
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: attendance-failure
+          path: artifacts/
+          retention-days: 7

@@ -1,0 +1,17 @@
+{
+  "name": "attendance-sheet",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Logs in to the CRM and clocks in on the attendance page.",
+  "main": "src/attendance.js",
+  "scripts": {
+    "attendance": "node src/attendance.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "dotenv": "^18.0.10",
+    "playwright": "^1.65.2"
+  }
+}
