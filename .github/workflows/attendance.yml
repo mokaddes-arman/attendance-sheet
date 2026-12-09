@@ -2,9 +2,9 @@ name: Attendance check
 
 on:
   schedule:
-    # 07:45 PM Bangladesh Standard Time (UTC+6) = 13:45 UTC, Monday to Friday.
+    # 07:40 PM Bangladesh Standard Time (UTC+6) = 13:40 UTC, Monday to Friday.
     # GitHub cron is always UTC. Scheduled runs can start a few minutes late.
-    - cron: '45 13 * * 1-5'
+    - cron: '40 13 * * 1-5'
   workflow_dispatch: {}
 
 concurrency:
