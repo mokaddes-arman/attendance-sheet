@@ -1,6 +1,6 @@
 // Logs in to the CRM and clocks in on the attendance page: clicks "Clock In",
 // types LOGIN_TEXT into the input in the modal that opens, then clicks the
-// modal's "Done" / "Clock In" / "Confirm Clock In" button.
+// modal's own "Clock In" button.
 // Run by the GitHub workflow Mon-Fri at 07:40 PM Bangladesh time.
 
 const fs = require('fs');
@@ -17,9 +17,9 @@ const ARTIFACTS_DIR = path.join(__dirname, '..', 'artifacts');
 const MODAL = '.modal.show, .modal.in, [role="dialog"], .swal2-popup, .swal-modal';
 const TEXT_INPUT =
   'input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), textarea';
-// The modal's submit button can be labelled any of these. Searched only inside
-// the modal, so the page's own "Clock In" button is never matched here.
-const SUBMIT_BUTTON = /\b(?:Done|Confirm Clock In|Clock In)\b/i;
+// The modal's submit button. Searched only inside the modal, so the page's own
+// "Clock In" button (which opens the modal) is never matched here.
+const MODAL_CLOCK_IN_BUTTON = /\bClock In\b/i;
 
 const sameUrl = (a, b) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
 
@@ -78,29 +78,24 @@ async function clockIn(page, { loginText }) {
   console.log(`Entered login text: "${loginText}"`);
 
   const submitButton = modal
-    .getByRole('button', { name: SUBMIT_BUTTON })
+    .getByRole('button', { name: MODAL_CLOCK_IN_BUTTON })
     .filter({ visible: true })
     .first();
   try {
     await submitButton.waitFor({ state: 'visible', timeout: 10_000 });
   } catch {
-    throw new Error(
-      'No "Done", "Clock In" or "Confirm Clock In" button was found in the modal.'
-    );
+    throw new Error('No "Clock In" button was found in the modal.');
   }
-  // Log just the matched label, without icon text such as "check".
-  const buttonText = (await submitButton.innerText()).replace(/\s+/g, ' ').trim();
-  const label = (buttonText.match(SUBMIT_BUTTON) || [buttonText])[0];
-  console.log(`Clicking modal button: "${label}"`);
+  console.log('Clicking the modal\'s "Clock In" button...');
   await submitButton.click();
 
   // The modal closing is the sign the clock-in went through.
   try {
     await input.waitFor({ state: 'hidden', timeout: 15_000 });
   } catch {
-    throw new Error(`The modal was still open 15s after clicking "${label}".`);
+    throw new Error('The modal was still open 15s after clicking its "Clock In" button.');
   }
-  console.log(`PASS: Clocked in (login text entered, "${label}" clicked).`);
+  console.log('PASS: Clocked in (login text entered, modal "Clock In" clicked).');
 }
 
 async function main() {
