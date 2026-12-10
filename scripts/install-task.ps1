@@ -12,7 +12,8 @@
 #
 # "Attendance lock after auto sign-in": at sign-in, runs
 #   scripts\lock-after-autologon.ps1, which locks the screen if Windows just
-#   signed you in automatically for the evening clock-in.
+#   signed you in automatically for the evening clock-in. On a Saturday or
+#   Sunday it also shuts the PC down again (the BIOS alarm fires every day).
 #
 # Run:     powershell -ExecutionPolicy Bypass -File scripts\install-task.ps1
 # Remove:  Unregister-ScheduledTask -TaskName 'Attendance clock-in'
