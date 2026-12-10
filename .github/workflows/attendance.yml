@@ -1,16 +1,10 @@
 name: Attendance check
 
+# Manual runs only. The daily clock-in runs from Windows Task Scheduler on the
+# office PC (scripts/install-task.ps1): the CRM's Cloudflare protection shows
+# GitHub's runners a "Verify you are human" page, so runs from here fail at
+# the login page.
 on:
-  schedule:
-    # Clock in between 07:40 and 07:45 PM Bangladesh time (UTC+6), Mon-Fri.
-    # GitHub cron is UTC and often starts runs 15-60 min late, so runs are
-    # scheduled from 07:00 PM and the script waits until 07:40:00 before it
-    # logs in (CLOCK_IN_AT below). The later times are backups in case GitHub
-    # skips one: they queue behind a waiting run and then find "Clock Out"
-    # already shown, so they change nothing.
-    - cron: '0 13 * * 1-5'  # 07:00 PM BST
-    - cron: '15 13 * * 1-5' # 07:15 PM BST, backup
-    - cron: '25 13 * * 1-5' # 07:25 PM BST, backup
   workflow_dispatch: {}
 
 permissions:

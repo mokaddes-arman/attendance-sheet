@@ -1,7 +1,8 @@
 // Logs in to the CRM and clocks in on the attendance page.
 //
-//   0. On a scheduled run, wait until CLOCK_IN_AT (Bangladesh time) if it is
-//      still earlier than that.
+//   0. On a scheduled run (--scheduled, or GitHub's schedule): wait until the
+//      CRM answers (the network can take a moment after the PC wakes from
+//      sleep), then wait until CLOCK_IN_AT (Bangladesh time).
 //   1. Open BASE_URL.
 //   2. Enter USERNAME / PASSWORD and click "Sign in".
 //   3. Open the attendance page. If "Clock Out" is already shown, we are
@@ -12,16 +13,21 @@
 //   7. Wait 3s.
 //   8. Check that the page's "Clock Out" button is shown.
 //
-// Every step is logged with a Bangladesh-time timestamp. The GitHub workflow
-// starts early (GitHub's schedule runs late) and step 0 holds it until 07:40 PM
-// Bangladesh time. A clock-in after CLOCK_IN_DEADLINE fails the run so GitHub
-// emails about it. Extra runs are harmless because of the check in step 3.
+// Every step is logged with a Bangladesh-time timestamp. Windows Task
+// Scheduler starts it with --scheduled at 07:39 PM (waking the PC if it is
+// asleep; see scripts/install-task.ps1) and step 0 holds it until 07:40 PM.
+// A clock-in after CLOCK_IN_DEADLINE exits with code 1. Extra runs are
+// harmless because of the check in step 3.
 
 const fs = require('fs');
 const path = require('path');
 // override: Windows always defines USERNAME (the OS login), which would
 // otherwise win over the value in .env. In CI there is no .env file.
-require('dotenv').config({ override: true, quiet: true });
+require('dotenv').config({
+  path: path.join(__dirname, '..', '.env'),
+  override: true,
+  quiet: true,
+});
 const { chromium } = require('playwright');
 
 const ARTIFACTS_DIR = path.join(__dirname, '..', 'artifacts');
@@ -34,6 +40,7 @@ const MODAL_MESSAGE = `${MODAL} .ql-editor`; // Quill editor, a contenteditable 
 const MODAL_CLOCK_IN = `${MODAL} button[onclick="doClockIn()"]`; // submits the clock-in
 
 const BST_OFFSET_MS = 6 * 60 * 60 * 1000; // Bangladesh is UTC+6, no daylight saving
+const CATCH_UP_HOURS = 3; // how late a missed scheduled run may still clock in
 
 // Timestamp in Bangladesh time, e.g. 2026-12-10 19:40:05.123 BST.
 function stamp() {
@@ -52,6 +59,29 @@ function todayAtBst(hhmm) {
   );
 }
 
+const log = (msg) => console.log(`[${stamp()}] ${msg}`);
+const logError = (msg) => console.error(`[${stamp()}] ${msg}`);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Step 0: after a wake from sleep the network needs a moment; retry the CRM
+// every 10s for up to 5 minutes.
+async function waitForNetwork(url) {
+  const giveUpAt = Date.now() + 5 * 60_000;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+      log(`Step 0: CRM reachable (HTTP ${res.status})`);
+      return;
+    } catch (err) {
+      if (Date.now() >= giveUpAt) {
+        throw new Error(`CRM not reachable after 5 minutes: ${err.cause?.code || err.message}`);
+      }
+      log(`Step 0: CRM not reachable yet (attempt ${attempt}: ${err.cause?.code || err.message}), retrying in 10s`);
+      await sleep(10_000);
+    }
+  }
+}
+
 // Step 0: sleep until `hhmm` today, logging every 5 minutes.
 async function waitUntilBst(hhmm) {
   const target = todayAtBst(hhmm);
@@ -61,14 +91,12 @@ async function waitUntilBst(hhmm) {
   }
   log(`Step 0: waiting ${Math.ceil((target - Date.now()) / 60_000)} min until ${hhmm}:00 BST`);
   while (Date.now() < target) {
-    await new Promise((r) => setTimeout(r, Math.min(target - Date.now(), 5 * 60_000)));
+    await sleep(Math.min(target - Date.now(), 5 * 60_000));
     const left = target - Date.now();
     if (left > 0) log(`Step 0: ${Math.ceil(left / 60_000)} min left`);
   }
   log(`Step 0: it is ${hhmm} BST, starting`);
 }
-const log = (msg) => console.log(`[${stamp()}] ${msg}`);
-const logError = (msg) => console.error(`[${stamp()}] ${msg}`);
 
 const sameUrl = (a, b) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
 
@@ -101,12 +129,34 @@ async function main() {
   const attendanceUrl = new URL(process.env.ATTENDANCE_ENDPOINT || 'attendance', baseUrl).href;
   const loginText = process.env.LOGIN_TEXT;
 
-  const trigger = process.env.GITHUB_EVENT_NAME || 'local';
+  const scheduled = process.argv.includes('--scheduled') || process.env.GITHUB_EVENT_NAME === 'schedule';
+  const trigger = process.argv.includes('--scheduled')
+    ? 'task scheduler'
+    : process.env.GITHUB_EVENT_NAME || 'manual';
   const clockInAt = process.env.CLOCK_IN_AT; // e.g. 19:40
   const deadline = process.env.CLOCK_IN_DEADLINE; // e.g. 19:45
   log(`Start (trigger: ${trigger})`);
-  // Only scheduled runs wait; a manual or local run clocks in straight away.
-  if (clockInAt && trigger === 'schedule') await waitUntilBst(clockInAt);
+  // Only scheduled runs wait; a manual run clocks in straight away.
+  if (scheduled) {
+    // Task Scheduler runs a missed task as soon as the PC is back on, which
+    // could be the next morning. Only clock in within CATCH_UP_HOURS of
+    // CLOCK_IN_AT; outside that, a scheduled run does nothing.
+    if (clockInAt) {
+      const target = todayAtBst(clockInAt);
+      if (Date.now() < target - 30 * 60_000 || Date.now() > target + CATCH_UP_HOURS * 3_600_000) {
+        log(`SKIP: a scheduled run only clocks in from 30 min before ${clockInAt} BST until ${CATCH_UP_HOURS} h after it`);
+        return;
+      }
+    }
+    try {
+      await waitForNetwork(baseUrl);
+    } catch (err) {
+      logError(`FAIL: ${err.message}`);
+      process.exitCode = 1;
+      return;
+    }
+    if (clockInAt) await waitUntilBst(clockInAt);
+  }
 
   const browser = await chromium.launch({ headless: !process.argv.includes('--headed') });
   const page = await browser.newPage();
