@@ -4,8 +4,8 @@ Monday to Friday:
 
 | Time (BST) | What happens | Set up by |
 |---|---|---|
-| 7:30 PM | The PC switches itself on (if it was shut down) | BIOS RTC alarm (step 1) |
-| ~7:31 PM | Windows signs you in automatically, then locks the screen | Autologon (step 3) and the lock task |
+| 7:30 PM | The PC switches itself on (if it was shut down); every day, see below | BIOS RTC alarm (step 1) |
+| ~7:31 PM | Windows signs you in automatically, then locks the screen (Sat-Sun: also shuts down after 2 min) | Autologon (step 3) and the lock task |
 | 7:39 PM | The clock-in task starts, waking the PC if it was asleep | `scripts/install-task.ps1` |
 | 7:40:00 PM | Logs in to the CRM and clocks in (about 20 s) | `src/attendance.js` |
 | ~7:40:30 PM | The PC goes to sleep, unless someone used it in the last 5 min | `scripts/run-attendance.ps1` |
@@ -21,8 +21,12 @@ Every step is logged with a timestamp in `logs/attendance.log`.
    Restore on AC/Power Loss → Power On**.
 4. **F10** to save and exit.
 
-The alarm fires every day, weekends too; on weekends the PC just switches on
-and goes back to sleep after 15 minutes idle.
+The BIOS can't limit the alarm to Mon-Fri: Date `0` is every day, and other
+values pick one day of the month. So the alarm fires every day, and Windows
+handles weekends: after the automatic sign-in on a Saturday or Sunday, the
+lock task locks the screen and shuts the PC down 2 minutes later (to keep it
+on, run `shutdown /a` within those 2 minutes). The clock-in task itself only
+runs Mon-Fri.
 
 ## 2. Turn off Fast Startup
 
