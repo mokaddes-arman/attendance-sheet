@@ -2,9 +2,15 @@ name: Attendance check
 
 on:
   schedule:
-    # 07:40 PM Bangladesh Standard Time (UTC+6) = 13:40 UTC, Monday to Friday.
-    # GitHub cron is always UTC. Scheduled runs can start a few minutes late.
-    - cron: '40 13 * * 1-5'
+    # Clock in between 07:40 and 07:45 PM Bangladesh time (UTC+6), Mon-Fri.
+    # GitHub cron is UTC and often starts runs 15-60 min late, so runs are
+    # scheduled from 07:00 PM and the script waits until 07:40:00 before it
+    # logs in (CLOCK_IN_AT below). The later times are backups in case GitHub
+    # skips one: they queue behind a waiting run and then find "Clock Out"
+    # already shown, so they change nothing.
+    - cron: '0 13 * * 1-5'  # 07:00 PM BST
+    - cron: '15 13 * * 1-5' # 07:15 PM BST, backup
+    - cron: '25 13 * * 1-5' # 07:25 PM BST, backup
   workflow_dispatch: {}
 
 concurrency:
@@ -14,9 +20,17 @@ concurrency:
 jobs:
   attendance:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 75 # covers the wait until 07:40 PM
 
     steps:
+      - name: Log trigger and start time
+        env:
+          EVENT: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          echo "Trigger:   $EVENT ${SCHEDULE:+(cron '$SCHEDULE' UTC)}"
+          echo "Started:   $(TZ=Asia/Dhaka date '+%Y-%m-%d %H:%M:%S') BST / $(date -u '+%H:%M:%S') UTC"
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
@@ -37,12 +51,15 @@ jobs:
           USERNAME: ${{ secrets.CRM_USERNAME }}
           PASSWORD: ${{ secrets.CRM_PASSWORD }}
           LOGIN_TEXT: ${{ secrets.LOGIN_TEXT }}
+          CLOCK_IN_AT: '19:40'       # BST; scheduled runs wait until then
+          CLOCK_IN_DEADLINE: '19:45' # BST; a later clock-in fails the run
         run: node src/attendance.js
 
-      - name: Upload failure screenshot
-        if: failure()
+      - name: Upload screenshot
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: attendance-failure
+          name: attendance-screenshot-${{ github.run_id }}
           path: artifacts/
           retention-days: 7
+          if-no-files-found: ignore

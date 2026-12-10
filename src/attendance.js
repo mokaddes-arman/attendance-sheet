@@ -1,7 +1,21 @@
-// Logs in to the CRM and clocks in on the attendance page: clicks "Clock In",
-// types LOGIN_TEXT into the input in the modal that opens, then clicks the
-// modal's own "Clock In" button.
-// Run by the GitHub workflow Mon-Fri at 07:40 PM Bangladesh time.
+// Logs in to the CRM and clocks in on the attendance page.
+//
+//   0. On a scheduled run, wait until CLOCK_IN_AT (Bangladesh time) if it is
+//      still earlier than that.
+//   1. Open BASE_URL.
+//   2. Enter USERNAME / PASSWORD and click "Sign in".
+//   3. Open the attendance page. If "Clock Out" is already shown, we are
+//      clocked in for today: stop here and change nothing.
+//   4. Click the page's "Clock In" button, then wait 5s.
+//   5. Type LOGIN_TEXT into the modal's sign-in message (a Quill editor).
+//   6. Click the "Clock In" button inside the modal (never the page's own).
+//   7. Wait 3s.
+//   8. Check that the page's "Clock Out" button is shown.
+//
+// Every step is logged with a Bangladesh-time timestamp. The GitHub workflow
+// starts early (GitHub's schedule runs late) and step 0 holds it until 07:40 PM
+// Bangladesh time. A clock-in after CLOCK_IN_DEADLINE fails the run so GitHub
+// emails about it. Extra runs are harmless because of the check in step 3.
 
 const fs = require('fs');
 const path = require('path');
@@ -12,90 +26,65 @@ const { chromium } = require('playwright');
 
 const ARTIFACTS_DIR = path.join(__dirname, '..', 'artifacts');
 
-// The modal openClockIn() opens. Bootstrap 3 marks an open modal with .in,
-// Bootstrap 4/5 with .show; the others cover common dialog libraries.
-const MODAL = '.modal.show, .modal.in, [role="dialog"], .swal2-popup, .swal-modal';
-const TEXT_INPUT =
-  'input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), textarea';
-// The modal's submit button. Searched only inside the modal, so the page's own
-// "Clock In" button (which opens the modal) is never matched here.
-const MODAL_CLOCK_IN_BUTTON = /\bClock In\b/i;
+// Selectors taken from the CRM's attendance page.
+const PAGE_CLOCK_IN = 'button[onclick="openClockIn()"]'; // opens the modal
+const PAGE_CLOCK_OUT = 'button[onclick="openClockOut()"]'; // shown once clocked in
+const MODAL = '#modalClockIn';
+const MODAL_MESSAGE = `${MODAL} .ql-editor`; // Quill editor, a contenteditable div
+const MODAL_CLOCK_IN = `${MODAL} button[onclick="doClockIn()"]`; // submits the clock-in
+
+const BST_OFFSET_MS = 6 * 60 * 60 * 1000; // Bangladesh is UTC+6, no daylight saving
+
+// Timestamp in Bangladesh time, e.g. 2026-12-10 19:40:05.123 BST.
+function stamp() {
+  const bst = new Date(Date.now() + BST_OFFSET_MS).toISOString();
+  return `${bst.slice(0, 10)} ${bst.slice(11, 23)} BST`;
+}
+
+// Today's "HH:MM" in Bangladesh time, as a UTC epoch in ms.
+function todayAtBst(hhmm) {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm || '');
+  if (!match) throw new Error(`Bad time "${hhmm}", expected HH:MM.`);
+  const bstNow = new Date(Date.now() + BST_OFFSET_MS);
+  return (
+    Date.UTC(bstNow.getUTCFullYear(), bstNow.getUTCMonth(), bstNow.getUTCDate(), +match[1], +match[2]) -
+    BST_OFFSET_MS
+  );
+}
+
+// Step 0: sleep until `hhmm` today, logging every 5 minutes.
+async function waitUntilBst(hhmm) {
+  const target = todayAtBst(hhmm);
+  if (Date.now() >= target) {
+    log(`Step 0: already past ${hhmm} BST, no wait`);
+    return;
+  }
+  log(`Step 0: waiting ${Math.ceil((target - Date.now()) / 60_000)} min until ${hhmm}:00 BST`);
+  while (Date.now() < target) {
+    await new Promise((r) => setTimeout(r, Math.min(target - Date.now(), 5 * 60_000)));
+    const left = target - Date.now();
+    if (left > 0) log(`Step 0: ${Math.ceil(left / 60_000)} min left`);
+  }
+  log(`Step 0: it is ${hhmm} BST, starting`);
+}
+const log = (msg) => console.log(`[${stamp()}] ${msg}`);
+const logError = (msg) => console.error(`[${stamp()}] ${msg}`);
 
 const sameUrl = (a, b) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
 
-async function login(page, baseUrl) {
-  console.log(`Opening login page: ${baseUrl}`);
-  await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
-
-  await page.fill('#sign_in input[name="username"]', process.env.USERNAME);
-  await page.fill('#sign_in input[name="password"]', process.env.PASSWORD);
-
-  // The form posts over AJAX to /Login-to-user and redirects itself on success.
-  const [response] = await Promise.all([
-    page.waitForResponse(
-      (r) => r.url().includes('Login-to-user') && r.request().method() === 'POST'
-    ),
-    page.click('#sign_in button[type="submit"]'),
-  ]);
-
-  const body = await response.json().catch(() => ({}));
-  if (body.status !== true) {
-    throw new Error(`Login rejected (HTTP ${response.status()}): ${body.msg || 'no message'}`);
-  }
-
-  // Wait for the page's own redirect away from the login page.
-  await page.waitForURL((url) => !sameUrl(url.href, baseUrl));
-  await page.waitForLoadState('domcontentloaded');
-  console.log(`Logged in, landed on: ${page.url()}`);
+async function screenshot(page, name) {
+  fs.mkdirSync(ARTIFACTS_DIR, { recursive: true });
+  const file = path.join(ARTIFACTS_DIR, name);
+  await page.screenshot({ path: file, fullPage: true }).catch(() => {});
+  return file;
 }
 
-// Runs on an already-open attendance page.
-async function clockIn(page, { loginText }) {
-  const clockInButton = page
-    .locator('button[onclick="openClockIn()"]', { hasText: 'Clock In' })
-    .first();
+async function waitVisible(locator, timeout, failMessage) {
   try {
-    await clockInButton.waitFor({ state: 'visible', timeout: 20_000 });
+    await locator.waitFor({ state: 'visible', timeout });
   } catch {
-    throw new Error('"Clock In" button was not found on the attendance page.');
+    throw new Error(failMessage);
   }
-
-  console.log('Clicking "Clock In"...');
-  await clockInButton.click();
-
-  // Wait for the modal's text input to appear.
-  const modal = page.locator(MODAL).filter({ visible: true }).filter({
-    has: page.locator(TEXT_INPUT).filter({ visible: true }),
-  }).first();
-  const input = modal.locator(TEXT_INPUT).filter({ visible: true }).first();
-  try {
-    await input.waitFor({ state: 'visible', timeout: 20_000 });
-  } catch {
-    throw new Error('The modal with the input box did not appear after clicking "Clock In".');
-  }
-
-  await input.fill(loginText);
-  console.log(`Entered login text: "${loginText}"`);
-
-  const submitButton = modal
-    .getByRole('button', { name: MODAL_CLOCK_IN_BUTTON })
-    .filter({ visible: true })
-    .first();
-  try {
-    await submitButton.waitFor({ state: 'visible', timeout: 10_000 });
-  } catch {
-    throw new Error('No "Clock In" button was found in the modal.');
-  }
-  console.log('Clicking the modal\'s "Clock In" button...');
-  await submitButton.click();
-
-  // The modal closing is the sign the clock-in went through.
-  try {
-    await input.waitFor({ state: 'hidden', timeout: 15_000 });
-  } catch {
-    throw new Error('The modal was still open 15s after clicking its "Clock In" button.');
-  }
-  console.log('PASS: Clocked in (login text entered, modal "Clock In" clicked).');
 }
 
 async function main() {
@@ -103,34 +92,122 @@ async function main() {
     (key) => !process.env[key]
   );
   if (missing.length) {
-    console.error(`Missing environment variables: ${missing.join(', ')}`);
+    logError(`FAIL: missing environment variables: ${missing.join(', ')}`);
     process.exitCode = 1;
     return;
   }
 
   const baseUrl = process.env.BASE_URL.replace(/\/*$/, '/');
   const attendanceUrl = new URL(process.env.ATTENDANCE_ENDPOINT || 'attendance', baseUrl).href;
+  const loginText = process.env.LOGIN_TEXT;
+
+  const trigger = process.env.GITHUB_EVENT_NAME || 'local';
+  const clockInAt = process.env.CLOCK_IN_AT; // e.g. 19:40
+  const deadline = process.env.CLOCK_IN_DEADLINE; // e.g. 19:45
+  log(`Start (trigger: ${trigger})`);
+  // Only scheduled runs wait; a manual or local run clocks in straight away.
+  if (clockInAt && trigger === 'schedule') await waitUntilBst(clockInAt);
 
   const browser = await chromium.launch({ headless: !process.argv.includes('--headed') });
   const page = await browser.newPage();
   page.setDefaultTimeout(30_000);
 
   try {
-    await login(page, baseUrl);
-    if (!sameUrl(page.url(), attendanceUrl)) {
-      console.log(`Opening attendance page: ${attendanceUrl}`);
-      await page.goto(attendanceUrl, { waitUntil: 'domcontentloaded' });
+    // Step 1
+    log(`Step 1: opening ${baseUrl}`);
+    await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    log('Step 1: login page loaded');
+
+    // Step 2. The form posts over AJAX and redirects itself on success. Its
+    // response body can't be read (the page navigates away first), so success
+    // is judged by the redirect away from the login page.
+    log('Step 2: entering username and password');
+    await page.fill('#sign_in input[name="username"]', process.env.USERNAME);
+    await page.fill('#sign_in input[name="password"]', process.env.PASSWORD);
+    log('Step 2: clicking "Sign in"');
+    await page.click('#sign_in button[type="submit"]');
+    try {
+      await page.waitForURL((url) => !sameUrl(url.href, baseUrl), { timeout: 20_000 });
+    } catch {
+      throw new Error('Login failed: still on the login page 20s after clicking "Sign in".');
     }
-    await clockIn(page, { loginText: process.env.LOGIN_TEXT });
+    await page.waitForLoadState('domcontentloaded');
+    log(`Step 2: logged in, landed on ${page.url()}`);
+
+    // Step 3
+    log(`Step 3: opening ${attendanceUrl}`);
+    await page.goto(attendanceUrl, { waitUntil: 'networkidle' });
+    log('Step 3: attendance page loaded');
+
+    const clockOut = page.locator(PAGE_CLOCK_OUT).filter({ visible: true }).first();
+    if (await clockOut.isVisible()) {
+      log('Step 3: "Clock Out" is already shown, so you are clocked in for today. Nothing to do.');
+      log('DONE: already clocked in');
+      return;
+    }
+
+    // Step 4
+    log('Step 4: looking for the page\'s "Clock In" button');
+    const pageClockIn = page.locator(PAGE_CLOCK_IN).filter({ visible: true }).first();
+    await waitVisible(
+      pageClockIn,
+      20_000,
+      'No "Clock In" button on the attendance page (and no "Clock Out" either; already clocked out today?).'
+    );
+    log('Step 4: clicking the page\'s "Clock In" button');
+    await pageClockIn.click();
+    log('Step 4: waiting 5s');
+    await page.waitForTimeout(5_000);
+
+    // Step 5
+    log('Step 5: looking for the sign-in message box in the modal');
+    const message = page.locator(MODAL_MESSAGE);
+    await waitVisible(message, 15_000, 'The "Clock In" modal with the sign-in message box did not appear.');
+    // fill() replaces any template text the CRM pre-fills.
+    await message.fill(loginText);
+    // Quill may store spaces as non-breaking spaces; \s matches both.
+    const normalize = (s) => s.replace(/\s+/g, ' ').trim();
+    const typed = normalize(await message.innerText());
+    if (typed !== normalize(loginText)) {
+      throw new Error(`The message box holds "${typed}" instead of "${loginText}".`);
+    }
+    log(`Step 5: entered sign-in message "${loginText}"`);
+
+    // Step 6. MODAL_CLOCK_IN is scoped to #modalClockIn and calls doClockIn(),
+    // so it can't match the page's own "Clock In" button (openClockIn()).
+    log('Step 6: looking for the modal\'s "Clock In" button');
+    const modalClockIn = page.locator(MODAL_CLOCK_IN);
+    await waitVisible(modalClockIn, 10_000, 'No "Clock In" button inside the modal.');
+    log('Step 6: clicking the modal\'s "Clock In" button');
+    await modalClockIn.click();
+
+    // Step 7
+    log('Step 7: waiting 3s');
+    await page.waitForTimeout(3_000);
+
+    // Step 8. Allow a little longer in case the page reloads slowly.
+    log('Step 8: checking for the "Clock Out" button');
+    await waitVisible(
+      clockOut,
+      15_000,
+      '"Clock Out" button did not appear after clicking the modal\'s "Clock In". The clock-in may not have gone through.'
+    );
+    log('Step 8: "Clock Out" button is shown');
+    log(`Screenshot saved to ${await screenshot(page, 'clocked-in.png')}`);
+    if (deadline && Date.now() > todayAtBst(deadline)) {
+      // Clocked in, but late: fail the run so it stands out and GitHub emails.
+      logError(`LATE: clocked in, but after the ${deadline} BST deadline`);
+      process.exitCode = 1;
+    } else {
+      log(`PASS: clocked in${deadline ? ` before the ${deadline} BST deadline` : ''}`);
+    }
   } catch (err) {
-    fs.mkdirSync(ARTIFACTS_DIR, { recursive: true });
-    const shot = path.join(ARTIFACTS_DIR, 'failure.png');
-    await page.screenshot({ path: shot, fullPage: true }).catch(() => {});
-    console.error(`FAIL: ${err.message}`);
-    console.error(`Screenshot saved to ${shot}`);
+    logError(`FAIL: ${err.message}`);
+    logError(`Screenshot saved to ${await screenshot(page, 'failure.png')}`);
     process.exitCode = 1;
   } finally {
     await browser.close();
+    log('Browser closed');
   }
 }
 
