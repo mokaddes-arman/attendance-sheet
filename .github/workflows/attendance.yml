@@ -13,6 +13,9 @@ on:
     - cron: '25 13 * * 1-5' # 07:25 PM BST, backup
   workflow_dispatch: {}
 
+permissions:
+  contents: read
+
 concurrency:
   group: attendance
   cancel-in-progress: false
@@ -31,7 +34,16 @@ jobs:
           echo "Trigger:   $EVENT ${SCHEDULE:+(cron '$SCHEDULE' UTC)}"
           echo "Started:   $(TZ=Asia/Dhaka date '+%Y-%m-%d %H:%M:%S') BST / $(date -u '+%H:%M:%S') UTC"
 
-      - uses: actions/checkout@v4
+      # This repo uses SHA-256 commit ids, which actions/checkout can't fetch
+      # (it creates a SHA-1 repo first). A plain clone detects the format.
+      - name: Check out repository
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $auth" clone --depth 1 \
+            --branch "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY.git" .
+          git log -1 --format='Commit: %H %s'
 
       - uses: actions/setup-node@v4
         with:
