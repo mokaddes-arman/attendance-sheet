@@ -2,7 +2,8 @@
 
 This sets up a Linux PC (Ubuntu, Debian, Fedora, Mint or any distro that uses
 systemd) to sign in to the CRM and clock you in automatically, Monday to
-Friday, at 7:40 PM Bangladesh time. For Windows, see [SETUP.md](SETUP.md).
+Friday, at 7:40 PM Bangladesh time or any time you set in `.env`. For Windows,
+see [SETUP.md](SETUP.md).
 
 | Time (BST) | What happens | Set up by |
 |---|---|---|
@@ -11,8 +12,10 @@ Friday, at 7:40 PM Bangladesh time. For Windows, see [SETUP.md](SETUP.md).
 | 7:40:00 PM | Logs in to the CRM and clocks in (about 20 s) | `src/attendance.js` |
 | ~7:40:30 PM | The PC suspends, unless someone is using it | `scripts/linux/suspend-if-idle.sh` |
 
-All times are Bangladesh time (BST, UTC+6), whatever time zone your PC is set
-to. Every step is logged with a timestamp in `logs/attendance.log`.
+These are the times for the default `CLOCK_IN_AT=19:40`; with another time
+they all move with it. All times are Bangladesh time (BST, UTC+6), whatever
+time zone your PC is set to. Every step is logged with a timestamp in
+`logs/attendance.log`.
 
 Unlike on Windows, nobody has to be signed in: the clock-in runs as a system
 service, so it works from the login screen.
@@ -52,7 +55,7 @@ npx playwright install --with-deps chromium
 The second command downloads the Chromium browser that does the clicking and
 installs the system libraries it needs; it asks for your password (sudo).
 
-## 3. Enter your CRM details
+## 3. Enter your CRM details and clock-in time
 
 ```bash
 cp .env.example .env
@@ -60,8 +63,10 @@ nano .env
 ```
 
 Fill in `BASE_URL`, `USERNAME`, `PASSWORD` and `LOGIN_TEXT`; the comments in
-the file explain each one. Save with **Ctrl+O**, **Enter**, then exit with
-**Ctrl+X**. Then make the file readable only by you:
+the file explain each one. Set `CLOCK_IN_AT` to when you want to clock in
+(24-hour, Bangladesh time, e.g. `20:30`), or leave it at `19:40`. Save with
+**Ctrl+O**, **Enter**, then exit with **Ctrl+X**. Then make the file readable
+only by you:
 
 ```bash
 chmod 600 .env
@@ -88,10 +93,11 @@ needs it):
 bash scripts/linux/install.sh
 ```
 
-It installs a systemd timer and service and prints when the clock-in runs
-next:
+It reads `CLOCK_IN_AT` from `.env`, installs a systemd timer that fires 1
+minute before it, and prints the clock-in time and when it runs next:
 
 ```
+Installed. Clock-in at 19:40 Bangladesh time. Suspend after clock-in: on. Weekend power-off: off.
 NEXT                        LEFT    ...  UNIT              ACTIVATES
 Mon 2026-12-14 19:39:00 +06 2 days  ...  attendance.timer  attendance.service
 ```
@@ -107,16 +113,16 @@ What happens after a clock-in, by default: the PC suspends unless someone is
 signed in, the session is unlocked, and it is in use. GNOME, and most desktops
 that report idleness to systemd, count a session as idle once the screen locks
 or blanks, so the PC never suspends while you are working at it. A suspended
-PC wakes itself at 7:39 PM on the next weekday.
+PC wakes itself 1 minute before the clock-in on the next weekday.
 
-Run `install.sh` again if you move the folder or change your Node.js version.
-To remove everything:
+Run `install.sh` again after changing `CLOCK_IN_AT`, moving the folder or
+changing your Node.js version. To remove everything:
 
 ```bash
 bash scripts/linux/install.sh --uninstall
 ```
 
-## 5. Optional: switch the PC on at 7:30 PM
+## 5. Optional: switch the PC on before the clock-in
 
 If the PC is **suspended**, the timer wakes it by itself; skip this step. If
 the PC is **shut down**, only the BIOS can switch it on:
@@ -125,22 +131,33 @@ the PC is **shut down**, only the BIOS can switch it on:
    at the start).
 2. Find the RTC alarm setting. Its name and place depend on the motherboard:
    **RTC Alarm Power On**, **Resume by Alarm** or **Power On By RTC**, usually
-   under **Advanced → ACPI** or **Power Management**. Enable it at
-   **19:30:00**, every day.
+   under **Advanced → ACPI** or **Power Management**. Enable it every day,
+   about 10 minutes before `CLOCK_IN_AT` (**19:30:00** for the default 19:40).
 3. Optional, for power cuts: set **Restore on AC/Power Loss → Power On**.
 4. Save and exit (usually **F10**).
 
 The BIOS uses the PC's own clock. If your PC is not set to Bangladesh time,
-pick the time there that matches 7:30 PM in Bangladesh.
+pick the time there that matches that time in Bangladesh.
 
 Most BIOSes can't limit the alarm to Monday-Friday, so the PC also switches on
 at the weekend and waits at the login screen. To have it power off again,
-install with `--weekend-off`. At a weekend start between 7:15 PM and 8:00 PM,
-the PC then shuts down after 2 minutes; to keep it on, run
-`sudo shutdown -c` within those 2 minutes.
+install with `--weekend-off`. At a weekend start from 25 minutes before to 20
+minutes after `CLOCK_IN_AT`, the PC then shuts down after 2 minutes; to keep
+it on, run `sudo shutdown -c` within those 2 minutes.
 
 If you dual-boot with Windows, turn off Windows' **Fast Startup** (see
 [SETUP.md](SETUP.md), step 2): it can stop the BIOS alarm from working.
+
+## Changing the clock-in time
+
+1. Set `CLOCK_IN_AT` in `.env`, e.g. `CLOCK_IN_AT=20:30`.
+2. Run `bash scripts/linux/install.sh` again, with the same options as before.
+   It prints the new time; `systemctl list-timers attendance.timer` shows the
+   next run.
+3. If you use the BIOS alarm, move it to about 10 minutes before the new time.
+
+Optionally set `CLOCK_IN_DEADLINE` too (default: 5 minutes after
+`CLOCK_IN_AT`); a scheduled clock-in after it is logged as `LATE`.
 
 ## Checking that it works
 
@@ -163,11 +180,11 @@ Tests:
 
 - **Wake from suspend.** `sudo rtcwake -m mem -s 120` suspends the PC and
   wakes it 2 minutes later. If it doesn't wake, the timer can't wake it either.
-- **The service itself.** Between 7:10 PM and 10:40 PM BST,
-  `sudo systemctl start attendance.service` runs the real scheduled clock-in.
-  At other times it only logs `SKIP`, so it is safe to try then: you should
-  see a new `SKIP` line in the log. Before 7:40 PM it waits until 7:40:00
-  first.
+- **The service itself.** From 30 minutes before `CLOCK_IN_AT` until 3 hours
+  after it, `sudo systemctl start attendance.service` runs the real scheduled
+  clock-in (waiting until `CLOCK_IN_AT` first if it is early). At other times
+  it only logs `SKIP`, so it is safe to try then: you should see a new `SKIP`
+  line in the log.
 - **From shut down.** Set the BIOS alarm a few minutes ahead, shut down, and
   check `logs/attendance.log` afterwards.
 
@@ -176,10 +193,8 @@ Tests:
 | In the log | What to do |
 |---|---|
 | `FAIL: missing environment variables` | `.env` is missing or a value is empty; redo step 3. |
+| `FAIL: CLOCK_IN_AT is "…"` | Write the time in `.env` as 24-hour `HH:MM`, e.g. `20:30`. |
 | `Login failed: still on the login page` | Wrong username or password in `.env`. |
 | `CRM not reachable after 5 minutes` | The PC had no internet. Check Wi-Fi reconnects after a suspend; a cable is more reliable. |
-| `LATE: clocked in, but after the 19:45 BST deadline` | The PC woke late. Check the BIOS alarm, or that the PC was suspended rather than shut down. |
+| `LATE: clocked in, but after the … deadline` | The PC woke late. Check the BIOS alarm, or that the PC was suspended rather than shut down. |
 | Nothing at all for a day | Was the PC on or suspended? Check `systemctl list-timers attendance.timer` and `journalctl -u attendance.service`. |
-
-To change the time, edit `START_AT`, `CLOCK_IN_AT` and `CLOCK_IN_DEADLINE` at
-the top of `scripts/linux/install.sh` and run it again.

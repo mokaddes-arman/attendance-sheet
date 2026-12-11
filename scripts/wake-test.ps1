@@ -4,8 +4,9 @@
 #     Schedules a one-off run of scripts\run-attendance.ps1 (the same thing the
 #     daily task runs) 3 minutes ahead, then puts the PC to sleep. Don't touch
 #     the PC for at least 4 minutes, or the test can't tell who woke it.
-#     Between 07:10 PM and 10:40 PM it runs the whole flow (and clocks in if
-#     you are not clocked in yet); at other times it logs "SKIP".
+#     From 30 min before CLOCK_IN_AT (.env) until 3 h after it, it runs the
+#     whole flow (and clocks in if you are not clocked in yet); at other times
+#     it logs "SKIP".
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\wake-test.ps1 -Check
 #     Shows what happened and removes the test task.

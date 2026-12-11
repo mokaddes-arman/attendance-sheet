@@ -2,7 +2,8 @@
 //
 //   0. On a scheduled run (--scheduled, or GitHub's schedule): wait until the
 //      CRM answers (the network can take a moment after the PC wakes from
-//      sleep), then wait until CLOCK_IN_AT (Bangladesh time).
+//      sleep), then wait until CLOCK_IN_AT (Bangladesh time, from .env;
+//      19:40 if not set).
 //   1. Open BASE_URL.
 //   2. Enter USERNAME / PASSWORD and click "Sign in".
 //   3. Open the attendance page. If "Clock Out" is already shown, we are
@@ -16,7 +17,8 @@
 // Every step is logged with a Bangladesh-time timestamp. Windows Task
 // Scheduler starts it with --scheduled at 07:39 PM (waking the PC if it is
 // asleep; see scripts/install-task.ps1) and step 0 holds it until 07:40 PM.
-// A clock-in after CLOCK_IN_DEADLINE exits with code 1. Extra runs are
+// A scheduled clock-in after CLOCK_IN_DEADLINE (default: 5 minutes after
+// CLOCK_IN_AT) exits with code 1. Extra runs are
 // harmless because of the check in step 3.
 
 const fs = require('fs');
@@ -41,6 +43,18 @@ const MODAL_CLOCK_IN = `${MODAL} button[onclick="doClockIn()"]`; // submits the 
 
 const BST_OFFSET_MS = 6 * 60 * 60 * 1000; // Bangladesh is UTC+6, no daylight saving
 const CATCH_UP_HOURS = 3; // how late a missed scheduled run may still clock in
+const DEFAULT_CLOCK_IN_AT = '19:40'; // when CLOCK_IN_AT is not set
+const DEFAULT_DEADLINE_MINUTES = 5; // CLOCK_IN_DEADLINE default, after CLOCK_IN_AT
+
+// "HH:MM" (24-hour) as minutes after midnight; null if it isn't a valid time.
+function parseHhmm(hhmm) {
+  const match = /^(\d{1,2}):(\d{2})$/.exec((hhmm || '').trim());
+  if (!match || +match[1] > 23 || +match[2] > 59) return null;
+  return +match[1] * 60 + +match[2];
+}
+
+const formatHhmm = (minutes) =>
+  `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 
 // Timestamp in Bangladesh time, e.g. 2026-12-10 19:40:05.123 BST.
 function stamp() {
@@ -50,11 +64,11 @@ function stamp() {
 
 // Today's "HH:MM" in Bangladesh time, as a UTC epoch in ms.
 function todayAtBst(hhmm) {
-  const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm || '');
-  if (!match) throw new Error(`Bad time "${hhmm}", expected HH:MM.`);
+  const minutes = parseHhmm(hhmm);
+  if (minutes === null) throw new Error(`Bad time "${hhmm}", expected HH:MM.`);
   const bstNow = new Date(Date.now() + BST_OFFSET_MS);
   return (
-    Date.UTC(bstNow.getUTCFullYear(), bstNow.getUTCMonth(), bstNow.getUTCDate(), +match[1], +match[2]) -
+    Date.UTC(bstNow.getUTCFullYear(), bstNow.getUTCMonth(), bstNow.getUTCDate(), 0, minutes) -
     BST_OFFSET_MS
   );
 }
@@ -133,20 +147,32 @@ async function main() {
   const trigger = process.argv.includes('--scheduled')
     ? 'task scheduler'
     : process.env.GITHUB_EVENT_NAME || 'manual';
-  const clockInAt = process.env.CLOCK_IN_AT; // e.g. 19:40
-  const deadline = process.env.CLOCK_IN_DEADLINE; // e.g. 19:45
+  // Both in Bangladesh time, normally from .env.
+  const clockInAt = (process.env.CLOCK_IN_AT || DEFAULT_CLOCK_IN_AT).trim();
+  if (parseHhmm(clockInAt) === null) {
+    logError(`FAIL: CLOCK_IN_AT is "${clockInAt}"; use 24-hour HH:MM, e.g. 20:30`);
+    process.exitCode = 1;
+    return;
+  }
+  const deadline = (
+    process.env.CLOCK_IN_DEADLINE ||
+    formatHhmm(Math.min(parseHhmm(clockInAt) + DEFAULT_DEADLINE_MINUTES, 23 * 60 + 59))
+  ).trim();
+  if (parseHhmm(deadline) === null) {
+    logError(`FAIL: CLOCK_IN_DEADLINE is "${deadline}"; use 24-hour HH:MM, e.g. 20:35`);
+    process.exitCode = 1;
+    return;
+  }
   log(`Start (trigger: ${trigger})`);
   // Only scheduled runs wait; a manual run clocks in straight away.
   if (scheduled) {
     // Task Scheduler runs a missed task as soon as the PC is back on, which
     // could be the next morning. Only clock in within CATCH_UP_HOURS of
     // CLOCK_IN_AT; outside that, a scheduled run does nothing.
-    if (clockInAt) {
-      const target = todayAtBst(clockInAt);
-      if (Date.now() < target - 30 * 60_000 || Date.now() > target + CATCH_UP_HOURS * 3_600_000) {
-        log(`SKIP: a scheduled run only clocks in from 30 min before ${clockInAt} BST until ${CATCH_UP_HOURS} h after it`);
-        return;
-      }
+    const target = todayAtBst(clockInAt);
+    if (Date.now() < target - 30 * 60_000 || Date.now() > target + CATCH_UP_HOURS * 3_600_000) {
+      log(`SKIP: a scheduled run only clocks in from 30 min before ${clockInAt} BST until ${CATCH_UP_HOURS} h after it`);
+      return;
     }
     try {
       await waitForNetwork(baseUrl);
@@ -155,7 +181,7 @@ async function main() {
       process.exitCode = 1;
       return;
     }
-    if (clockInAt) await waitUntilBst(clockInAt);
+    await waitUntilBst(clockInAt);
   }
 
   const browser = await chromium.launch({ headless: !process.argv.includes('--headed') });
@@ -244,12 +270,13 @@ async function main() {
     );
     log('Step 8: "Clock Out" button is shown');
     log(`Screenshot saved to ${await screenshot(page, 'clocked-in.png')}`);
-    if (deadline && Date.now() > todayAtBst(deadline)) {
+    // Only scheduled runs have a deadline: a manual run is late on purpose.
+    if (scheduled && Date.now() > todayAtBst(deadline)) {
       // Clocked in, but late: fail the run so it stands out and GitHub emails.
       logError(`LATE: clocked in, but after the ${deadline} BST deadline`);
       process.exitCode = 1;
     } else {
-      log(`PASS: clocked in${deadline ? ` before the ${deadline} BST deadline` : ''}`);
+      log(`PASS: clocked in${scheduled ? ` before the ${deadline} BST deadline` : ''}`);
     }
   } catch (err) {
     logError(`FAIL: ${err.message}`);

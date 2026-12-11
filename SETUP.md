@@ -3,7 +3,9 @@
 For Linux, see [LINUX_SETUP.md](LINUX_SETUP.md). First install the code and
 your CRM login as described in the [README](README.md#setup).
 
-Monday to Friday:
+Monday to Friday, with the default clock-in time of 7:40 PM. To use another
+time, set `CLOCK_IN_AT` in `.env` and run step 4 again; every time below then
+moves with it (see [Changing the clock-in time](README.md#changing-the-clock-in-time)).
 
 | Time (BST) | What happens | Set up by |
 |---|---|---|
@@ -52,8 +54,9 @@ or Control Panel → Power Options → *Choose what the power buttons do* →
 3. To turn it off later: run Autologon again and click **Disable**.
 
 Anyone who switches the PC on can then use it until it locks. The lock task
-locks the screen right after an automatic evening sign-in (07:15-08:00 PM,
-within 10 minutes of boot), and Windows locks it again after any sleep.
+locks the screen right after an automatic evening sign-in (from 25 minutes
+before to 20 minutes after `CLOCK_IN_AT`, within 10 minutes of boot), and
+Windows locks it again after any sleep.
 
 ## 4. Scheduled tasks
 
@@ -69,5 +72,5 @@ powershell -ExecutionPolicy Bypass -File scripts\install-task.ps1
 - From shut down: set the BIOS alarm a few minutes ahead, shut down, and check
   `logs/attendance.log` afterwards.
 
-A scheduled run only clocks in between 07:10 PM and 10:40 PM; at other times
-it logs `SKIP`.
+A scheduled run only clocks in from 30 minutes before `CLOCK_IN_AT` until 3
+hours after it (07:10 PM to 10:40 PM by default); at other times it logs `SKIP`.

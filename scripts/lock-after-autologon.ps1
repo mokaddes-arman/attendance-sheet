@@ -1,6 +1,6 @@
 # Run at sign-in by the "Attendance lock after auto sign-in" task (see
 # install-task.ps1). Handles the sign-in that follows the BIOS alarm switching
-# the PC on at 07:30 PM:
+# the PC on about 10 minutes before CLOCK_IN_AT (.env, 19:40 if not set):
 #   - Mon-Fri: lock the screen straight away, so the PC isn't left open at
 #     your desk. The clock-in task still runs while the PC is locked.
 #   - Sat-Sun: the BIOS alarm can't skip weekends, so lock and shut the PC
@@ -9,7 +9,7 @@
 # Acts only when all of these hold, so a normal sign-in is left alone:
 #   - automatic sign-in is on (AutoAdminLogon = 1, set by Autologon)
 #   - Windows started less than 10 minutes ago
-#   - it is between 07:15 PM and 08:00 PM
+#   - it is between 25 minutes before and 20 minutes after CLOCK_IN_AT
 #
 # For testing: -DryRun logs what it would do without doing it; -Now,
 # -BootedAt and -AssumeAutoLogon fake the conditions.
@@ -21,10 +21,16 @@ if (-not $PSBoundParameters.ContainsKey('BootedAt')) {
 }
 $autoLogon = $AssumeAutoLogon -or (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon').AutoAdminLogon -eq '1'
 $justBooted = ($Now - $BootedAt).TotalMinutes -lt 10
-$inWindow = $Now.TimeOfDay -ge [TimeSpan]'19:15' -and $Now.TimeOfDay -le [TimeSpan]'20:00'
+$root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'clock-in-time.ps1')
+$clockInAt = Get-ClockInAt $root
+$windowFrom = $clockInAt - (New-TimeSpan -Minutes 25)
+$windowTo = $clockInAt + (New-TimeSpan -Minutes 20)
+$inWindow = $Now.TimeOfDay -ge $windowFrom -and $Now.TimeOfDay -le $windowTo
+$windowText = '{0:hh\:mm}-{1:hh\:mm}' -f $windowFrom, $windowTo
 $weekend = $Now.DayOfWeek -in 'Saturday', 'Sunday'
 
-$logFile = Join-Path (Split-Path -Parent $PSScriptRoot) 'logs\attendance.log'
+$logFile = Join-Path $root 'logs\attendance.log'
 function Write-Log([string]$msg) {
   $prefix = if ($DryRun) { 'DRY RUN: ' } else { '' }
   $line = "[{0} BST] {1}{2}" -f $Now.ToString('yyyy-MM-dd HH:mm:ss.fff'), $prefix, $msg
@@ -35,7 +41,7 @@ function Write-Log([string]$msg) {
 
 if (-not ($autoLogon -and $justBooted -and $inWindow)) {
   if ($DryRun) {
-    Write-Log ("Sign-in left alone (auto sign-in: $autoLogon, booted {0:N0} min ago, 07:15-08:00 PM: $inWindow)" -f
+    Write-Log ("Sign-in left alone (auto sign-in: $autoLogon, booted {0:N0} min ago, ${windowText}: $inWindow)" -f
       ($Now - $BootedAt).TotalMinutes)
   }
   return

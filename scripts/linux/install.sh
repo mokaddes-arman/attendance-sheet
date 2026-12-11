@@ -2,11 +2,15 @@
 # Installs the Linux clock-in as systemd units. Run it as yourself (not with
 # sudo); it asks for your password when it writes to /etc/systemd/system.
 #
-#   attendance.timer      Mon-Fri at 07:39 PM Bangladesh time, whatever time
-#                         zone the PC uses. Wakes the PC from suspend, and
-#                         starts a missed run at the next boot.
+# The clock-in time is CLOCK_IN_AT in .env (Bangladesh time, 19:40 if not
+# set). After changing it, run this script again.
+#
+#   attendance.timer      Mon-Fri 1 minute before CLOCK_IN_AT, Bangladesh
+#                         time, whatever time zone the PC uses. Wakes the PC
+#                         from suspend, and starts a missed run at the next
+#                         boot.
 #   attendance.service    Runs src/attendance.js --scheduled as you: it waits
-#                         for the network, clocks in at 07:40:00, then (unless
+#                         for the network, clocks in at CLOCK_IN_AT, then (unless
 #                         --no-suspend) suspends the PC if nobody is using it.
 #   attendance-weekend-off.service   Only with --weekend-off: powers the PC
 #                         off again when the BIOS alarm switches it on at a
@@ -17,14 +21,10 @@
 # Usage:      scripts/linux/install.sh [--no-suspend] [--weekend-off]
 # Uninstall:  scripts/linux/install.sh --uninstall
 #
-# Run it again after moving the folder or changing the Node.js version, so the
-# units point at the right paths.
+# Run it again after changing CLOCK_IN_AT, moving the folder or changing the
+# Node.js version, so the units match.
 
 set -euo pipefail
-
-START_AT=19:39          # when the timer fires (Bangladesh time)
-CLOCK_IN_AT=19:40       # when the script clicks "Clock In"
-CLOCK_IN_DEADLINE=19:45 # a later clock-in is logged as LATE
 
 suspend=1
 weekend_off=0
@@ -60,6 +60,12 @@ inhibit=$(command -v systemd-inhibit) || { echo "systemd-inhibit not found: this
 [ -f "$root/.env" ] || { echo "No .env file: copy .env.example to .env and fill it in first." >&2; exit 1; }
 [ -d "$root/node_modules" ] || { echo "No node_modules: run 'npm ci' first." >&2; exit 1; }
 
+source "$root/scripts/linux/clock-in-time.sh"
+clock_in=$(clock_in_minutes "$root/.env")
+[ "$clock_in" -ge 1 ] || { echo "CLOCK_IN_AT must be 00:01 or later." >&2; exit 1; }
+clock_in_at=$(hhmm "$clock_in")
+start_at=$(hhmm $((clock_in - 1))) # the timer fires 1 minute early
+
 # Create the log as you, so it isn't owned by root.
 mkdir -p "$root/logs"
 touch "$root/logs/attendance.log"
@@ -83,8 +89,6 @@ After=network-online.target
 Type=oneshot
 User=$user
 WorkingDirectory=$root
-Environment=CLOCK_IN_AT=$CLOCK_IN_AT
-Environment=CLOCK_IN_DEADLINE=$CLOCK_IN_DEADLINE
 # A blank line in the log between runs.
 ExecStartPre=/bin/echo
 # Stops the desktop from suspending the PC while the clock-in runs.
@@ -97,10 +101,10 @@ EOF
 
 sudo tee /etc/systemd/system/attendance.timer >/dev/null <<EOF
 [Unit]
-Description=Clock in Mon-Fri at $CLOCK_IN_AT Bangladesh time
+Description=Clock in Mon-Fri at $clock_in_at Bangladesh time (CLOCK_IN_AT in .env)
 
 [Timer]
-OnCalendar=Mon..Fri *-*-* $START_AT:00 Asia/Dhaka
+OnCalendar=Mon..Fri *-*-* $start_at:00 Asia/Dhaka
 Persistent=true
 WakeSystem=true
 
@@ -132,6 +136,6 @@ sudo systemctl enable --now attendance.timer
 if [ "$weekend_off" -eq 1 ]; then sudo systemctl enable attendance-weekend-off.service; fi
 
 echo
-echo "Installed. Suspend after clock-in: $([ "$suspend" -eq 1 ] && echo on || echo off)." \
+echo "Installed. Clock-in at $clock_in_at Bangladesh time. Suspend after clock-in: $([ "$suspend" -eq 1 ] && echo on || echo off)." \
   "Weekend power-off: $([ "$weekend_off" -eq 1 ] && echo on || echo off)."
 systemctl list-timers attendance.timer --no-pager

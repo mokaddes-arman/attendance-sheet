@@ -44,8 +44,6 @@ $ES_SYSTEM_REQUIRED = [uint32]'0x00000001'
 [Win32.Power]::SetThreadExecutionState($ES_CONTINUOUS -bor $ES_SYSTEM_REQUIRED) | Out-Null
 
 try {
-  $env:CLOCK_IN_AT = '19:40'
-  $env:CLOCK_IN_DEADLINE = '19:45'
   $node = Join-Path $env:ProgramFiles 'nodejs\node.exe'
   # cmd does the redirection so the log stays plain UTF-8.
   cmd /c "echo.>> logs\attendance.log & `"$node`" src\attendance.js --scheduled >> logs\attendance.log 2>&1"
