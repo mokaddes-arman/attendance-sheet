@@ -1,7 +1,25 @@
 # Evening clock-in on a Windows PC
 
-For Linux, see [LINUX_SETUP.md](LINUX_SETUP.md). First install the code and
-your CRM login as described in the [README](README.md#setup).
+For Linux, see [LINUX_SETUP.md](LINUX_SETUP.md).
+
+## 0. Install the code
+
+1. Install **Node.js 20 or newer** (the LTS installer from
+   <https://nodejs.org>) and **Git** (<https://git-scm.com/download/win>),
+   keeping the default options.
+2. In PowerShell, in a folder of your choice:
+   ```powershell
+   git clone https://github.com/mokaddes-arman/attendance-sheet.git
+   cd attendance-sheet
+   npm ci
+   npx playwright install chromium
+   copy .env.example .env
+   notepad .env
+   ```
+3. In Notepad, fill in your CRM address, username, password, sign-in message
+   and `CLOCK_IN_AT` (the comments explain each one), then save.
+
+The steps below assume the PC's clock is on Bangladesh time.
 
 Monday to Friday, with the default clock-in time of 7:40 PM. To use another
 time, set `CLOCK_IN_AT` in `.env` and run step 4 again; every time below then
@@ -17,7 +35,13 @@ moves with it (see [Changing the clock-in time](README.md#changing-the-clock-in-
 
 Every step is logged with a timestamp in `logs/attendance.log`.
 
-## 1. BIOS: switch on at 7:30 PM (ASRock B560M-HDV)
+## 1. BIOS: switch on at 7:30 PM
+
+Only needed if the PC is shut down in the evening; from sleep, the scheduled
+task wakes it by itself. The menu below is for an ASRock B560M-HDV; on other
+motherboards look for **RTC Alarm Power On**, **Resume by Alarm** or **Power
+On By RTC**, usually under **Advanced → ACPI** or **Power Management**. Set it
+about 10 minutes before `CLOCK_IN_AT`.
 
 1. Restart and press **Del** (or **F2**) to open the UEFI setup.
 2. **Advanced → ACPI Configuration → RTC Alarm Power On → Enabled**.

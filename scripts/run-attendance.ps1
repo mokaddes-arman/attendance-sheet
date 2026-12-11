@@ -44,7 +44,9 @@ $ES_SYSTEM_REQUIRED = [uint32]'0x00000001'
 [Win32.Power]::SetThreadExecutionState($ES_CONTINUOUS -bor $ES_SYSTEM_REQUIRED) | Out-Null
 
 try {
-  $node = Join-Path $env:ProgramFiles 'nodejs\node.exe'
+  # node.exe from PATH (nvm-windows, Scoop, ...), else the default install folder.
+  $node = (Get-Command node.exe -ErrorAction SilentlyContinue).Source
+  if (-not $node) { $node = Join-Path $env:ProgramFiles 'nodejs\node.exe' }
   # cmd does the redirection so the log stays plain UTF-8.
   cmd /c "echo.>> logs\attendance.log & `"$node`" src\attendance.js --scheduled >> logs\attendance.log 2>&1"
   $code = $LASTEXITCODE
