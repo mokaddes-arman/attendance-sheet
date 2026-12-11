@@ -1,4 +1,7 @@
-# Evening clock-in on this PC
+# Evening clock-in on a Windows PC
+
+For Linux, see [LINUX_SETUP.md](LINUX_SETUP.md). First install the code and
+your CRM login as described in the [README](README.md#setup).
 
 Monday to Friday:
 
